@@ -12,6 +12,7 @@
 #include <ctype.h>
 
 #include "temphum2-config.h"
+#include "clock.h"
 #include "dht22.h"
 #include "esp_attr.h"
 #include "gpio.h"
@@ -46,15 +47,16 @@
 #define MEASLOG_PERIOD_MS       10U
 
 // #2: Channels / wires / addresses
-#define LED0_GPIO                2U
-#define LED1_GPIO               17U
-#define BUTTON0_GPIO            18U
-#define BUTTON2_GPIO             0U // onboard button - used for TM1637 brightness cycling
-#define BUTTONUP_GPIO           32U // UP
-#define BUTTONDOWN_GPIO         33U // DOWN
-#define TM1637CLK_GPIO          25U
-#define TM1637DIO_GPIO          26U
-#define DHT22_GPIO              27U
+#define LED0_GPIO               13U
+#define LED1_GPIO               27U
+#define LED2_GPIO               14U
+#define BUTTON0_GPIO            16U
+#define BUTTON2_GPIO            17U // onboard button - used for TM1637 brightness cycling
+#define BUTTONUP_GPIO           18U // UP
+#define BUTTONDOWN_GPIO         19U // DOWN
+#define TM1637CLK_GPIO          26U
+#define TM1637DIO_GPIO          25U
+#define DHT22_GPIO              23U
 
 #define DHT22_RMTCH         RMT_CH0
 #define TM1637CLK_RMTCH     RMT_CH2
@@ -140,6 +142,7 @@ static bool _alive_dht22();
 static void _alive_blink_init();
 static void _alive_blink_cycle(uint64_t u64tckNow);
 
+static inline void _configure_led_pin(uint8_t u8Gpio);
 static inline void _gpio_set_pullup_pulldown(uint8_t u8Pin, bool bPU, bool bPD, bool bMcuPU, bool bMcuPD);
 static inline SGpioPinReg _gpio_pinreg(uint32_t u1PadDriver, uint32_t u3PinIntType, uint32_t u1WakeUpEn, uint32_t u5PinIntEn);
 static inline IomuxGpioConfReg _iomux_gpioconfreg(uint32_t u3McuSel, uint32_t u2FunDrv, uint32_t u1FunIE,
@@ -172,8 +175,8 @@ static void _measlog_cycle(uint64_t u64tckNow);
 
 // =================== Global constants ================
 const bool gbStartAppCpu = START_APP_CPU;
-const uint16_t gu16Tim00Divisor = TIM0_0_DIVISOR;
-const uint64_t gu64tckSchedulePeriod = (CLK_FREQ_HZ / SCHEDULE_FREQ_HZ);
+const uint16_t gu16Tim00Divisor = TIMG0T0_DIVISOR;
+const uint64_t gu64tckSchedulePeriod = (TICKS_PER_SEC / SCHEDULE_FREQ_HZ);
 
 // ==================== Local Data ================
 const RegAddr gprRTCIOXTAL = (RegAddr)0x3FF4848C;
@@ -316,6 +319,10 @@ static inline IomuxGpioConfReg _iomux_gpioconfreg(uint32_t u3McuSel, uint32_t u2
           | (u2McuWPUD << 2) | (u1SlpSel << 1) | (u1McuOE << 0));
 }
 
+static inline void _configure_led_pin(uint8_t u8Gpio) {
+  esp_rom_gpio_pad_select_gpio(u8Gpio);
+  esp_rom_gpio_connect_out_signal(u8Gpio, 256, false, false);
+}
 ///////////////////////////
 // ALIVE BLINKING section
 
@@ -324,7 +331,11 @@ static bool _alive_dht22() {
 }
 
 static void _alive_blink_init() {
+  _configure_led_pin(LED0_GPIO);
   gpio_pin_enable(LED0_GPIO);
+
+  _configure_led_pin(LED2_GPIO);
+  gpio_pin_enable(LED2_GPIO);
 }
 
 static void _alive_blink_cycle(uint64_t u64tckNow) {
@@ -338,7 +349,7 @@ static void _alive_blink_cycle(uint64_t u64tckNow) {
     if (!bIll) {
       gpio_pin_out_off(LED0_GPIO);
       bOn = false;
-    } else {
+    } else {  // Ill state
       bool bXon = gpio_pin_read(LED0_GPIO);
       if (bXon)
         gpio_pin_out_off(LED0_GPIO);
@@ -694,7 +705,7 @@ static void _display_cycle(uint64_t u64tckNow) {
 static void _display_init() {
   STm1637Iface sIface = { TM1637CLK_GPIO, TM1637DIO_GPIO, TM1637CLK_RMTCH, TM1637DIO_RMTCH};
   gsTm1637State = tm1637_config(&sIface, gau8Tm1637Data);
-  tm1637_init(&gsTm1637State, APB_FREQ_HZ);
+  tm1637_init(&gsTm1637State, 4 * APB_FREQ_HZ);
   tm1637_set_readycb(&gsTm1637State, _display_ready, NULL);
   tm1637_set_brightness(&gsTm1637State, true, DISPLAY_BRIGHTNESS_INIT);
 }
@@ -908,6 +919,7 @@ IRAM_ATTR static void _dht22_run_ready_cb(void *pvParam, SDht22Data * psParam) {
 static void _dht22_init() {
   gsDht22Desc = dht22_config(DHT22_RMTCH, _dht22_run_ready_cb, NULL);
   dht22_init(DHT22_GPIO, APB_FREQ_HZ, &gsDht22Desc);
+  _configure_led_pin(LED1_GPIO);
   gpio_pin_enable(LED1_GPIO);
 }
 
@@ -925,6 +937,10 @@ static void _dht22_cycle(uint64_t u64Ticks) {
 // -------------- Interface functions --------------
 
 void prog_init_pro_pre() {
+#if (CPU_CLK_SOURCE == 0)
+  clock_switch_to_xtl(XTL_CLK_DIVISOR,  XTL_CLK_FREQ_MHZ / XTL_CLK_DIVISOR);
+  clock_set_dig_vreg_dbias_wak(4);
+#endif
   gsUART0.CLKDIV.raw = UART_HZ2CLKDIV(UART_FREQ_HZ, APB_FREQ_HZ);
 
   rmt_isr_init();

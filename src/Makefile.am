@@ -1,6 +1,7 @@
 include $(top_srcdir)/scripts/elf2bin.mk
 AM_LDFLAGS = @E32B_LDFLAGS@ -Wl,--gc-sections \
  -T @E32BDIR@/share/esp32.ld \
+ -T @E32BDIR@/share/esp32.rom.api.ld \
  -T @E32BDIR@/share/esp32peripheral.ld \
  -T @E32BDIR@/share/esp32.rom.newlib-funcs.ld 
 
